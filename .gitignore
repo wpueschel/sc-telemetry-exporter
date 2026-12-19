@@ -1,0 +1,9 @@
+# CIG schema extracted from StarCitizen.exe, and captures: never publish
+proto/
+*.protoset
+*.txtpb
+samples/
+*.jsonl
+
+# Build output
+dist/
