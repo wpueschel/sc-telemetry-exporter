@@ -48,7 +48,28 @@ The game expects the passphrase as `authorization: Bearer <passphrase>` on the s
 
     New-NetFirewallRule -DisplayName "sc-telemetry-exporter" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9842 -RemoteAddress <prometheus-ip> -Profile Private
 
-Autostart (for example a Task Scheduler task at logon) is not documented yet.
+### Autostart on Windows
+
+Copy the exe to a local folder, not a network share: anyone who can write to the share could replace the binary that starts at your next logon.
+
+    $dir = "$env:LOCALAPPDATA\Programs\sc-telemetry-exporter"
+    New-Item -ItemType Directory -Force $dir
+    Copy-Item .\sc-telemetry-exporter_<version>_windows_amd64.exe "$dir\sc-telemetry-exporter.exe"
+
+Store the passphrase with `setx` (see Passphrase), then create a task that starts the exporter at your logon, in the same PowerShell window:
+
+    $action   = New-ScheduledTaskAction -Execute "$dir\sc-telemetry-exporter.exe" -Argument "serve"
+    $trigger  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName "sc-telemetry-exporter" -Action $action -Trigger $trigger -Settings $settings
+
+- `-ExecutionTimeLimit ([TimeSpan]::Zero)` removes the run time limit; without it, Task Scheduler stops the exporter after 72 hours.
+- Game in another location: `-Argument 'serve -exe "D:\Games\StarCitizen\LIVE\Bin64\StarCitizen.exe"'`.
+- The exporter may start long before the game; it retries until the game's telemetry answers.
+- The task opens a console window with the log. Minimize it; closing it stops the exporter.
+- Start it without logging off: `Start-ScheduledTask sc-telemetry-exporter`
+- Update: `Stop-ScheduledTask sc-telemetry-exporter`, copy the new exe over the old one, `Start-ScheduledTask sc-telemetry-exporter`.
+- Remove: `Unregister-ScheduledTask sc-telemetry-exporter -Confirm:$false`
 
 ### Other commands
 
