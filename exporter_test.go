@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"log"
 	"math"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +206,25 @@ func TestParsePassphrase(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), c.flag) {
 			t.Errorf("error leaks the passphrase: %v", err)
 		}
+	}
+}
+
+func TestLogFileAppends(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exporter.log")
+	if err := os.WriteFile(path, []byte("earlier run\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	// The invalid port makes serve return right after its startup message.
+	if err := serve([]string{"-log-file", path, "-listen", "127.0.0.1:-1", "-exe", "missing.exe"}); err == nil {
+		t.Fatal("serve accepted an invalid port")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), "earlier run\n") || !strings.Contains(string(got), "listening on") {
+		t.Errorf("log file content: %q", got)
 	}
 }
 

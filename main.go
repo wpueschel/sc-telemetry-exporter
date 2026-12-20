@@ -93,8 +93,17 @@ func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	target, passphrase := streamFlags(fs)
 	listen := fs.String("listen", ":9842", "address for the /metrics endpoint")
+	logFile := fs.String("log-file", "", "append the log to this file instead of writing it to the console")
 	exe, protoset := schemaFlags(fs)
 	fs.Parse(args)
+	if *logFile != "" {
+		// shortcut: no rotation, about 1 MB per day while the game is closed; add a size limit if that is too much.
+		f, err := os.OpenFile(*logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		log.SetOutput(f) // stays open: main logs the final error after serve returns
+	}
 	if err := noArgs(fs); err != nil {
 		return err
 	}
