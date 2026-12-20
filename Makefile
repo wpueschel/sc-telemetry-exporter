@@ -14,6 +14,7 @@ test:
 	go test -race ./...
 
 # Release binaries and checksums, as published by the release workflow.
+# The nowindow build uses the Windows GUI subsystem, so Windows opens no console window for it (autostart).
 dist: clean
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; ext=; \
@@ -22,6 +23,7 @@ dist: clean
 		echo "build $$out"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out . || exit 1; \
 	done
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS) -H=windowsgui' -o dist/$(BIN)_$(VERSION)_windows_amd64_nowindow.exe .
 	cd dist && shasum -a 256 $(BIN)_* > SHA256SUMS
 	@$(MAKE) --no-print-directory licenses
 
