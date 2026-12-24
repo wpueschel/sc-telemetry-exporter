@@ -51,7 +51,7 @@ Scheduled task at logon, no administrator rights needed:
 
 ## Metrics
 
-- Exporter: `sc_telemetry_up`, `sc_telemetry_frames_total`, `sc_telemetry_reconnects_total`, `sc_telemetry_last_frame_timestamp_seconds`
+- Exporter: `sc_telemetry_exporter_build_info{version}`, `sc_telemetry_up`, `sc_telemetry_frames_total`, `sc_telemetry_reconnects_total`, `sc_telemetry_last_frame_timestamp_seconds`
 - Play time: `sc_game_state_seconds_total{state}`, `sc_ingame_seconds_total{locomotion,crew_role}`, `sc_operator_mode_seconds_total{mode}`, `sc_vehicle_seconds_total{vehicle_class}`, `sc_quantum_travel_seconds_total`
 - Events: `sc_actor_events_total{type}`, `sc_quantum_jumps_total`, `sc_quantum_distance_meters_total`, `sc_server_hitches_total`
 - Info: `sc_game_info`, `sc_actor_info`, `sc_actor_location_info`, `sc_vehicle_info`, `sc_vehicle_quantum_info`

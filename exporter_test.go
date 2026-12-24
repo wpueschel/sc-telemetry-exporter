@@ -305,6 +305,7 @@ func TestStreamToMetrics(t *testing.T) {
 		want   float64
 	}{
 		{"sc_telemetry_up", nil, 1},
+		{"sc_telemetry_exporter_build_info", map[string]string{"version": version}, 1},
 		{"sc_client_frame_time_seconds", nil, 0.02},
 		{"sc_actor_uec_balance", nil, 12345},
 		{"sc_actor_events_total", map[string]string{"type": "actor_dead"}, n},

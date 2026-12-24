@@ -63,6 +63,9 @@ func newExporter(target, passphrase string, reg prometheus.Registerer) *exporter
 		operatorSeconds: f.NewCounterVec(prometheus.CounterOpts{Name: "sc_operator_mode_seconds_total", Help: "Time per operator mode (flight, mining, salvage, ...)."}, []string{"mode"}),
 		vehicleSeconds:  f.NewCounterVec(prometheus.CounterOpts{Name: "sc_vehicle_seconds_total", Help: "Time per vehicle class."}, []string{"vehicle_class"}),
 	}
+	f.NewGauge(prometheus.GaugeOpts{
+		Name: "sc_telemetry_exporter_build_info", Help: "Exporter version (value 1).", ConstLabels: prometheus.Labels{"version": version},
+	}).Set(1)
 	reg.MustRegister(e)
 	return e
 }
