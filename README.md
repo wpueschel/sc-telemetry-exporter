@@ -20,7 +20,6 @@ Early development, tested on Windows with game build 5.0.205. The Linux build is
 
 Flags of `serve`:
 
-- `-exe`: path to `StarCitizen.exe`, default `C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Bin64\StarCitizen.exe`
 - `-listen`: address for `/metrics`, default `:9842`
 - `-target`: telemetry address of the game, default `127.0.0.1:2942`
 - `-passphrase`: overrides `SC_TELEMETRY_PASSPHRASE`, but is visible in the process list
@@ -43,12 +42,11 @@ Scheduled task at logon, no administrator rights needed:
 ### Other commands
 
 - `capture -seconds 300 -out capture.jsonl`: records the stream as JSONL. Player name, aUEC balance and contract ID are removed unless `-no-redact` is given.
-- `extract-proto [-out dir] [StarCitizen.exe]`: writes the game's schema as `telemetry.protoset` (for `grpcurl -protoset`) and `telemetry.txtpb` (for diffing between patches).
 
 ## How it works
 
 - The game streams about 20 frames per second over gRPC, also in the main menu and while loading.
-- The schema changes between patches, so the exporter reads it from the installed `StarCitizen.exe`, at startup and when the file changes. No rebuild after a patch, and CIG's schema is not redistributed. A field that changes type is skipped, not fatal.
+- The schema comes from the official Star Citizen SDK and is built in. Within `v1`, patches only add fields, so a build keeps working after a patch; new fields need a build with a newer SDK.
 - Each frame is a full snapshot: parts missing from a frame (e.g. the vehicle on foot) disappear from `/metrics`. After 5 seconds without frames, all game metrics disappear and `sc_telemetry_up` is 0.
 
 ## Metrics
@@ -65,7 +63,8 @@ Known gaps in game build 5.0.205: no events arrived in tests (seat, spawn), and 
 
 ## Development
 
-- `make test`: tests that need the real schema skip unless `proto/telemetry.protoset` exists (`extract-proto -out proto`). Never commit the schema or captures; both are git-ignored.
+- `make test`: vet and tests. Never commit captures; they are git-ignored.
+- `make proto`: regenerates the Go code from the SDK protos, see [third_party/starcitizen-sdk](third_party/starcitizen-sdk/README.md)
 - `make build`: local binary in `dist/`
 - `make dist`: release binaries, `SHA256SUMS` and `THIRD_PARTY_LICENSES`
 - Release: push a signed `v*` tag; a suffix (`v0.2.0-rc.1`) makes it a pre-release.
@@ -76,4 +75,4 @@ The code, tests, dashboard and documentation were written by Claude (Anthropic's
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Licenses of the bundled Go modules are in `THIRD_PARTY_LICENSES` on each release.
+MIT, see [LICENSE](LICENSE), except [third_party/starcitizen-sdk](third_party/starcitizen-sdk/README.md): CIG's telemetry schema and the Go code generated from it, under the Star Citizen Developer Terms and Licence. The licenses of everything compiled into the binaries are in `THIRD_PARTY_LICENSES` on each release.
