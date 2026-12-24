@@ -16,100 +16,21 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/wpueschel/sc-telemetry-exporter/third_party/starcitizen-sdk/telemetryv1"
 )
 
-// The real schema is CIG's and not in the repo; tests that need it skip without a local extract.
-const testProtoset = "proto/telemetry.protoset"
-
-func realSchema(t *testing.T) *schema {
-	t.Helper()
-	if _, err := os.Stat(testProtoset); err != nil {
-		t.Skip("no " + testProtoset + " (run extract-proto)")
-	}
-	s, err := loadSchema("", testProtoset)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-func TestExtractDescriptors(t *testing.T) {
-	fd := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String("sc/game/telemetry/v1/api.proto"),
-		Package: proto.String(pkg),
-		Syntax:  proto.String("proto3"),
-		MessageType: []*descriptorpb.DescriptorProto{
-			{Name: proto.String("TelemetryStreamRequest")},
-			{Name: proto.String("TelemetryStreamResponse"), Field: []*descriptorpb.FieldDescriptorProto{{
-				Name: proto.String("x"), Number: proto.Int32(1),
-				Type:  descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(),
-				Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-			}}},
-		},
-	}
-	b, err := proto.Marshal(fd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Junk around it, a truncated copy first, and a 0xff after the end so the field walk stops there.
-	data := append([]byte("MZ\x00junk sc/game/telemetry/ noise "), b[:len(b)/2]...)
-	data = append(data, "\xff\xff padding "...)
-	data = append(data, b...)
-	data = append(data, "\xff\xfftrailer"...)
-	path := t.TempDir() + "/StarCitizen.exe"
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	s, err := loadSchema(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(s.fds.File) != 1 || !proto.Equal(s.fds.File[0], fd) {
-		t.Fatalf("got %v", s.fds.File)
-	}
-	if s.resp.Fields().ByName("x") == nil {
-		t.Fatal("response field missing")
-	}
-}
-
-func TestExtractRealSchema(t *testing.T) {
-	s := realSchema(t)
-	data := []byte("MZ junk")
-	for _, f := range s.fds.File {
-		b, err := proto.Marshal(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data = append(append(data, b...), "\xff\xff between files "...)
-	}
-	got, err := extractDescriptors(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The extractor sorts files by name, the protoset may not: compare by name.
-	want := map[string]*descriptorpb.FileDescriptorProto{}
-	for _, f := range s.fds.File {
-		want[f.GetName()] = f
-	}
-	if len(got.File) != len(want) {
-		t.Fatalf("got %d files, want %d", len(got.File), len(want))
-	}
-	for _, f := range got.File {
-		if !proto.Equal(f, want[f.GetName()]) {
-			t.Errorf("%s differs from the protoset", f.GetName())
-		}
-	}
-}
+// newFrame returns an empty frame of the SDK schema, for tests to fill by field path.
+func newFrame() protoreflect.Message { return (&telemetryv1.TelemetryStreamResponse{}).ProtoReflect() }
 
 // Every metric path must exist in the schema, so a typo or a renamed field shows up here.
 func TestPathsExistInSchema(t *testing.T) {
-	s := realSchema(t)
 	check := func(path string) {
-		md := s.resp
+		md := newFrame().Descriptor()
 		parts := strings.Split(path, ".")
 		for i, p := range parts {
 			fd := md.Fields().ByName(protoreflect.Name(p))
@@ -216,7 +137,8 @@ func TestLogFileAppends(t *testing.T) {
 	}
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	// The invalid port makes serve return right after its startup message.
-	if err := serve([]string{"-log-file", path, "-listen", "127.0.0.1:-1", "-exe", "missing.exe"}); err == nil {
+	// -exe is obsolete but must still parse: existing autostart tasks pass it.
+	if err := serve([]string{"-log-file", path, "-listen", "127.0.0.1:-1", "-exe", `D:\Games\StarCitizen.exe`}); err == nil {
 		t.Fatal("serve accepted an invalid port")
 	}
 	got, err := os.ReadFile(path)
@@ -229,8 +151,7 @@ func TestLogFileAppends(t *testing.T) {
 }
 
 func TestOddValues(t *testing.T) {
-	s := realSchema(t)
-	f := dynamicpb.NewMessage(s.resp)
+	f := newFrame()
 	set(t, f, "vehicle.state.quantum_travel.state", "QUANTUM_TRAVEL_STATE_TRAVELING")
 	set(t, f, "vehicle.state.quantum_travel.remaining_distance_m", float64(-1))
 	for _, n := range []uint32{2, 3} {
@@ -239,7 +160,7 @@ func TestOddValues(t *testing.T) {
 		set(t, cm, "amount", n)
 	}
 	reg := prometheus.NewRegistry()
-	newExporter("", "", nil, reg).handle(f, time.Now())
+	newExporter("", "", reg).handle(f, time.Now())
 	for name, want := range map[string]float64{
 		"sc_quantum_jumps_total":           1,
 		"sc_quantum_distance_meters_total": 0,
@@ -251,10 +172,12 @@ func TestOddValues(t *testing.T) {
 	}
 }
 
-// A patch may change field types; the exporter must skip such fields instead of panicking.
+// A future SDK schema may change field types; the exporter must skip such fields instead of panicking.
 func TestSchemaDrift(t *testing.T) {
-	s := realSchema(t)
-	fds := proto.Clone(s.fds).(*descriptorpb.FileDescriptorSet)
+	fds := &descriptorpb.FileDescriptorSet{}
+	for _, f := range []protoreflect.FileDescriptor{telemetryv1.File_sc_game_telemetry_v1_types_proto, telemetryv1.File_sc_game_telemetry_v1_api_proto} {
+		fds.File = append(fds.File, protodesc.ToFileDescriptorProto(f))
+	}
 	fdp := func(msg, name string) *descriptorpb.FieldDescriptorProto {
 		for _, f := range fds.File {
 			for _, m := range f.MessageType {
@@ -276,20 +199,16 @@ func TestSchemaDrift(t *testing.T) {
 		f.Label = descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()
 	}
 	fdp("VehicleAnnunciator", "pwr").Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
-	b, err := proto.Marshal(fds)
+	files, err := protodesc.NewFiles(fds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := t.TempDir() + "/drift.protoset"
-	if err := os.WriteFile(path, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ds, err := loadSchema("", path)
+	d, err := files.FindDescriptorByName(newFrame().Descriptor().FullName())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	f := dynamicpb.NewMessage(ds.resp)
+	f := dynamicpb.NewMessage(d.(protoreflect.MessageDescriptor))
 	set(t, f, "game.debug.server.hitch_count", "7")
 	set(t, f, "events.events.type", "GAME_EVENT_TYPE_ACTOR_DEAD")
 	set(t, f, "actor.state.location.hierarchy.display_name", "Stanton")
@@ -301,7 +220,7 @@ func TestSchemaDrift(t *testing.T) {
 	set(t, add(t, f, "weapons.weapons"), "is_powered", "yes")
 
 	reg := prometheus.NewRegistry()
-	newExporter("", "", nil, reg).handle(f, time.Now())
+	newExporter("", "", reg).handle(f, time.Now())
 	for name, want := range map[string]float64{
 		"sc_quantum_jumps_total":           1,  // unchanged field still works
 		"sc_quantum_distance_meters_total": 0,  // now a string: skipped
@@ -319,8 +238,7 @@ func TestSchemaDrift(t *testing.T) {
 }
 
 func TestStreamToMetrics(t *testing.T) {
-	s := realSchema(t)
-	frame := dynamicpb.NewMessage(s.resp)
+	frame := newFrame()
 	set(t, frame, "game.state", "GAME_STATE_IN_GAME")
 	set(t, frame, "game.debug.frame_time_ms", float32(20))
 	set(t, frame, "game.debug.server.hitch_count", uint32(2))
@@ -352,11 +270,11 @@ func TestStreamToMetrics(t *testing.T) {
 			t.Errorf("authorization = %q", got)
 			return status.Error(codes.Unauthenticated, "passphrase missing or wrong")
 		}
-		if err := st.RecvMsg(dynamicpb.NewMessage(s.req)); err != nil {
+		if err := st.RecvMsg(&telemetryv1.TelemetryStreamRequest{}); err != nil {
 			return err
 		}
 		for i := 0; i < n; i++ {
-			if err := st.SendMsg(frame); err != nil {
+			if err := st.SendMsg(frame.Interface()); err != nil {
 				return err
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -368,7 +286,7 @@ func TestStreamToMetrics(t *testing.T) {
 	defer srv.Stop()
 
 	reg := prometheus.NewRegistry()
-	e := newExporter(lis.Addr().String(), "s3cret pass", func() (*schema, error) { return s, nil }, reg)
+	e := newExporter(lis.Addr().String(), "s3cret pass", reg)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go e.run(ctx)
@@ -456,15 +374,14 @@ func TestShieldFace(t *testing.T) {
 }
 
 func TestServerHitches(t *testing.T) {
-	s := realSchema(t)
 	reg := prometheus.NewRegistry()
-	e := newExporter("", "", nil, reg)
+	e := newExporter("", "", reg)
 	// Each server report repeats in about 20 frames; only a changed report adds its hitches.
 	for _, r := range []struct {
 		fps     float32
 		hitches uint32
 	}{{30, 1}, {30, 1}, {30, 1}, {31.5, 0}, {29, 3}, {29, 3}, {30, 1}} {
-		f := dynamicpb.NewMessage(s.resp)
+		f := newFrame()
 		set(t, f, "game.debug.server.fps", r.fps)
 		set(t, f, "game.debug.server.hitch_count", r.hitches)
 		e.handle(f, time.Now())
@@ -476,10 +393,9 @@ func TestServerHitches(t *testing.T) {
 
 // As in the Paladin capture: radar altitude is FLT_MAX in space, and the vehicle sub-frame is gone in the first frame on foot.
 func TestSnapshotAndSentinel(t *testing.T) {
-	s := realSchema(t)
 	reg := prometheus.NewRegistry()
-	e := newExporter("", "", nil, reg)
-	seated := dynamicpb.NewMessage(s.resp)
+	e := newExporter("", "", reg)
+	seated := newFrame()
 	set(t, seated, "vehicle.state.class_name", "ANVL_Paladin")
 	set(t, seated, "vehicle.state.flight.instruments.altitude", float32(63838.5))
 	set(t, seated, "vehicle.state.flight.instruments.radar_altitude", float32(math.MaxFloat32))
@@ -490,7 +406,7 @@ func TestSnapshotAndSentinel(t *testing.T) {
 	if got := metric(t, reg, "sc_vehicle_radar_altitude_meters", nil); got != -1 {
 		t.Errorf("radar altitude sentinel exported as %v", got)
 	}
-	onFoot := dynamicpb.NewMessage(s.resp)
+	onFoot := newFrame()
 	set(t, onFoot, "actor.state.locomotion", "ACTOR_LOCOMOTION_STATE_ON_FOOT")
 	e.handle(onFoot, time.Now())
 	if got := metric(t, reg, "sc_vehicle_info", nil); got != -1 {
@@ -499,10 +415,9 @@ func TestSnapshotAndSentinel(t *testing.T) {
 }
 
 func TestStaleFrameNotExported(t *testing.T) {
-	s := realSchema(t)
 	reg := prometheus.NewRegistry()
-	e := newExporter("", "", nil, reg)
-	f := dynamicpb.NewMessage(s.resp)
+	e := newExporter("", "", reg)
+	f := newFrame()
 	set(t, f, "vehicle.state.class_name", "ANVL_Paladin")
 	e.handle(f, time.Now().Add(-staleAfter-time.Second))
 	if got := metric(t, reg, "sc_telemetry_up", nil); got != 0 {

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -21,8 +20,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/encoding/prototext"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -31,10 +28,9 @@ var version = "dev"
 const usage = `Usage: sc-telemetry-exporter [command] [flags]
 
 Commands:
-  serve          Run the Prometheus exporter (default)
-  capture        Record the telemetry stream to a JSONL file
-  extract-proto  Write the telemetry schema embedded in StarCitizen.exe
-  version        Print the version
+  serve    Run the Prometheus exporter (default)
+  capture  Record the telemetry stream to a JSONL file
+  version  Print the version
 
 Run "sc-telemetry-exporter <command> -h" for the flags of a command.
 `
@@ -52,8 +48,6 @@ func main() {
 		err = serve(args)
 	case "capture":
 		err = capture(args)
-	case "extract-proto":
-		err = extractProto(args)
 	case "version":
 		fmt.Println(version)
 	case "help":
@@ -70,7 +64,7 @@ func main() {
 // noArgs rejects positional arguments, which flag parsing would otherwise drop silently.
 func noArgs(fs *flag.FlagSet) error {
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q (the game path goes in -exe)", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return nil
 }
@@ -83,18 +77,13 @@ func streamFlags(fs *flag.FlagSet) (target *string, passphrase func() (string, e
 	return target, func() (string, error) { return parsePassphrase(*p) }
 }
 
-func schemaFlags(fs *flag.FlagSet) (exe, protoset *string) {
-	exe = fs.String("exe", defaultExe, "path to StarCitizen.exe, source of the telemetry schema")
-	protoset = fs.String("protoset", "", "read the schema from this .protoset file instead of StarCitizen.exe")
-	return
-}
-
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	target, passphrase := streamFlags(fs)
 	listen := fs.String("listen", ":9842", "address for the /metrics endpoint")
 	logFile := fs.String("log-file", "", "append the log to this file instead of writing it to the console")
-	exe, protoset := schemaFlags(fs)
+	// An unknown flag would stop serve before the log file opens: silent for autostart tasks still passing -exe.
+	fs.String("exe", "", "ignored, the telemetry schema is built in (kept for existing autostart tasks)")
 	fs.Parse(args)
 	if *logFile != "" {
 		// shortcut: no rotation, about 1 MB per day while the game is closed; add a size limit if that is too much.
@@ -117,7 +106,7 @@ func serve(args []string) error {
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	e := newExporter(*target, pass, cachedSchema(*exe, *protoset), reg)
+	e := newExporter(*target, pass, reg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -151,7 +140,6 @@ func capture(args []string) error {
 	out := fs.String("out", "capture.jsonl", "output file")
 	every := fs.Int("every", 1, "keep every Nth frame")
 	noRedact := fs.Bool("no-redact", false, "keep player name, aUEC balance and contract ID")
-	exe, protoset := schemaFlags(fs)
 	fs.Parse(args)
 	if err := noArgs(fs); err != nil {
 		return err
@@ -164,16 +152,12 @@ func capture(args []string) error {
 		return err
 	}
 
-	s, err := loadSchema(*exe, *protoset)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(*seconds*float64(time.Second)))
 	defer cancel()
 
-	st, closeConn, err := openStream(ctx, *target, pass, s)
+	st, closeConn, err := openStream(ctx, *target, pass)
 	if err != nil {
 		return fmt.Errorf("%w%s", err, streamHint(err))
 	}
@@ -192,7 +176,7 @@ func capture(args []string) error {
 	present, events := map[string]int{}, map[string]int{}
 	marshal := protojson.MarshalOptions{UseProtoNames: true}
 	for {
-		m, err := recvFrame(st, s)
+		m, err := recvFrame(st)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, io.EOF) {
 				logf("stream error: %v%s", err, streamHint(err))
@@ -219,7 +203,7 @@ func capture(args []string) error {
 				clearPath(m, p)
 			}
 		}
-		b, err := marshal.Marshal(m)
+		b, err := marshal.Marshal(m.Interface())
 		if err != nil {
 			return err
 		}
@@ -275,40 +259,4 @@ func countList(c map[string]int) string {
 		parts = append(parts, fmt.Sprintf("%s=%d", k, c[k]))
 	}
 	return strings.Join(parts, ", ")
-}
-
-func extractProto(args []string) error {
-	fs := flag.NewFlagSet("extract-proto", flag.ExitOnError)
-	outDir := fs.String("out", ".", "output directory")
-	fs.Parse(args)
-	exe := defaultExe
-	if fs.NArg() > 0 {
-		exe = fs.Arg(0)
-	}
-	s, err := loadSchema(exe, "")
-	if err != nil {
-		return err
-	}
-	bin, err := proto.Marshal(s.fds)
-	if err != nil {
-		return err
-	}
-	// The text form is for diffing the schema between game patches.
-	txt, err := prototext.MarshalOptions{Multiline: true}.Marshal(s.fds)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(*outDir, 0o755); err != nil {
-		return err
-	}
-	for name, data := range map[string][]byte{"telemetry.protoset": bin, "telemetry.txtpb": txt} {
-		if err := os.WriteFile(filepath.Join(*outDir, name), data, 0o644); err != nil {
-			return err
-		}
-	}
-	for _, f := range s.fds.File {
-		logf("%s: %d messages, %d enums, %d services", f.GetName(), len(f.MessageType), len(f.EnumType), len(f.Service))
-	}
-	logf("wrote telemetry.protoset and telemetry.txtpb to %s", *outDir)
-	return nil
 }

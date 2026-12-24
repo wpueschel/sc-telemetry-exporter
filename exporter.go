@@ -28,7 +28,6 @@ const (
 type exporter struct {
 	target     string
 	passphrase string
-	schema     func() (*schema, error)
 
 	mu         sync.Mutex
 	sub        map[string]protoreflect.Message // sub-frames of the last frame: game, actor, vehicle, ...
@@ -43,12 +42,11 @@ type exporter struct {
 	operatorSeconds, vehicleSeconds      *prometheus.CounterVec
 }
 
-func newExporter(target, passphrase string, schema func() (*schema, error), reg prometheus.Registerer) *exporter {
+func newExporter(target, passphrase string, reg prometheus.Registerer) *exporter {
 	f := promauto.With(reg)
 	e := &exporter{
 		target:     target,
 		passphrase: passphrase,
-		schema:     schema,
 		sub:        map[string]protoreflect.Message{},
 
 		frames:     f.NewCounter(prometheus.CounterOpts{Name: "sc_telemetry_frames_total", Help: "Telemetry frames received."}),
@@ -96,17 +94,13 @@ func (e *exporter) run(ctx context.Context) {
 }
 
 func (e *exporter) streamOnce(ctx context.Context) (int, error) {
-	s, err := e.schema()
-	if err != nil {
-		return 0, err
-	}
-	st, closeConn, err := openStream(ctx, e.target, e.passphrase, s)
+	st, closeConn, err := openStream(ctx, e.target, e.passphrase)
 	if err != nil {
 		return 0, err
 	}
 	defer closeConn()
 	for n := 0; ; n++ {
-		m, err := recvFrame(st, s)
+		m, err := recvFrame(st)
 		if errors.Is(err, io.EOF) {
 			return n, errors.New("server closed the stream")
 		}
@@ -365,7 +359,7 @@ func (e *exporter) Collect(ch chan<- prometheus.Metric) {
 		// shortcut: whole hierarchy in one label; split into system/planet/place once a capture shows its depth.
 		gauge("sc_actor_location_info", "Actor location hierarchy, outermost first.", 1, "location", strings.Join(names, " / "))
 	}
-	// Per-subsystem fields are iterated, so new fields in a patch show up without code changes.
+	// Per-subsystem fields are iterated, so new fields from an SDK update show up without code changes.
 	e.eachField("vehicle.state.power", func(fd protoreflect.FieldDescriptor, v protoreflect.Value) {
 		if f, ok := number(v, fd); ok {
 			gauge("sc_vehicle_power_on", "1 if the subsystem is powered.", f, "subsystem", string(fd.Name()))

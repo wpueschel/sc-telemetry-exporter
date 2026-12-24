@@ -13,10 +13,14 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/wpueschel/sc-telemetry-exporter/third_party/starcitizen-sdk/telemetryv1"
 )
 
-const passphraseEnv = "SC_TELEMETRY_PASSPHRASE"
+const (
+	passphraseEnv = "SC_TELEMETRY_PASSPHRASE"
+	streamMethod  = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream"
+)
 
 // parsePassphrase takes the flag value, else the environment variable, and applies the game's
 // rules: up to 128 printable ASCII characters, no surrounding spaces. Errors never contain the value.
@@ -52,7 +56,7 @@ func streamHint(err error) string {
 }
 
 // openStream starts TelemetryStream. It is the only RPC this tool ever calls; TriggerGameAction sends input to the game.
-func openStream(ctx context.Context, target, passphrase string, s *schema) (grpc.ClientStream, func(), error) {
+func openStream(ctx context.Context, target, passphrase string) (grpc.ClientStream, func(), error) {
 	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
@@ -63,7 +67,7 @@ func openStream(ctx context.Context, target, passphrase string, s *schema) (grpc
 	}
 	st, err := conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, streamMethod)
 	if err == nil {
-		err = st.SendMsg(dynamicpb.NewMessage(s.req))
+		err = st.SendMsg(&telemetryv1.TelemetryStreamRequest{})
 	}
 	if err == nil {
 		err = st.CloseSend()
@@ -75,9 +79,9 @@ func openStream(ctx context.Context, target, passphrase string, s *schema) (grpc
 	return st, func() { conn.Close() }, nil
 }
 
-func recvFrame(st grpc.ClientStream, s *schema) (*dynamicpb.Message, error) {
-	m := dynamicpb.NewMessage(s.resp)
-	return m, st.RecvMsg(m)
+func recvFrame(st grpc.ClientStream) (protoreflect.Message, error) {
+	m := &telemetryv1.TelemetryStreamResponse{}
+	return m.ProtoReflect(), st.RecvMsg(m)
 }
 
 // field walks a dotted path below msg. ok is false if a message on the way, or an
@@ -100,8 +104,8 @@ func field(msg protoreflect.Message, path string) (protoreflect.Value, protorefl
 	return protoreflect.Value{}, nil, false
 }
 
-// The schema comes from the game binary and changes between patches: every accessor
-// below checks the field's type instead of assuming it, so a changed field is skipped, not a panic.
+// Fields are looked up by name from the metric tables: every accessor below checks the field's type
+// instead of assuming it, so a field whose type changes in a future SDK schema is skipped, not a panic.
 
 // number converts a scalar field value to float64; ok is false for strings, messages and lists.
 func number(v protoreflect.Value, fd protoreflect.FieldDescriptor) (float64, bool) {
@@ -156,7 +160,7 @@ func label(v protoreflect.Value, fd protoreflect.FieldDescriptor) string {
 	}
 	switch fd.Kind() {
 	case protoreflect.StringKind:
-		// proto3 already guarantees UTF-8, but a patch may change the syntax; invalid label values panic in client_golang.
+		// proto3 already guarantees UTF-8, but a future SDK schema may change the syntax; invalid label values panic in client_golang.
 		return strings.ToValidUTF8(v.String(), "�")
 	case protoreflect.EnumKind:
 		return enumName(fd.Enum(), v.Enum())
