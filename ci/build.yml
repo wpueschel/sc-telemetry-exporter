@@ -1,0 +1,36 @@
+# Concourse task: make test, then make dist. In a pipeline, src comes from the git resource
+# with version_type tags, which writes the tag to src/.git/tag; that tag becomes the version.
+# Local run: fly -t <target> execute -c ci/build.yml -i src=. -o dist=<dir>
+platform: linux
+
+image_resource:
+  type: registry-image
+  source:
+    repository: golang
+    tag: 1.27.5
+  # Pinned by digest, so a moved tag cannot change what builds the release binaries.
+  version:
+    digest: sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
+
+inputs:
+  - name: src
+
+outputs:
+  - name: dist
+
+params:
+  # Fail on a go.mod toolchain bump instead of downloading a toolchain the image does not pin.
+  GOTOOLCHAIN: local
+
+run:
+  path: sh
+  args:
+    - -euc
+    - |
+      cd src
+      # The input belongs to another uid; without this git refuses it and go build cannot stamp the commit.
+      git config --global --add safe.directory "$PWD"
+      if [ -f .git/tag ]; then set -- VERSION="$(cat .git/tag)"; fi
+      make test
+      make dist "$@"
+      cp dist/* ../dist/

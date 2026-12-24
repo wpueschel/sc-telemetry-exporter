@@ -1,0 +1,187 @@
+# Concourse pipeline: builds and publishes a GitHub release for each signed v* tag.
+# fly -t <target> set-pipeline -p sc-telemetry-exporter -c ci/pipeline.yml
+# ((github_sc_telemetry_exporter_token)): fine-grained GitHub token, this repository only, Contents read and write.
+# Never build pull requests here: anyone could open one, and tasks run on a privileged worker.
+resources:
+  # Final releases (v1.2.3) and pre-releases (v1.2.3-rc.1) need separate github-release resources,
+  # so each kind of tag gets its own git resource and job.
+  - name: release-tag
+    type: git
+    icon: tag
+    source:
+      uri: https://github.com/wpueschel/sc-telemetry-exporter.git
+      version_type: tags
+      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      # Only commits signed with the maintainer's key are built (the key GitHub publishes for the account).
+      commit_verification_keys:
+        - &signing_key |
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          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
+          +BLOgQ==
+          =0yO+
+          -----END PGP PUBLIC KEY BLOCK-----
+
+  - name: prerelease-tag
+    type: git
+    icon: tag-outline
+    source:
+      uri: https://github.com/wpueschel/sc-telemetry-exporter.git
+      version_type: tags
+      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+-.+$'
+      commit_verification_keys:
+        - *signing_key
+
+  # Only used in put steps: no polling of the GitHub API.
+  - name: github-release
+    type: github-release
+    icon: github
+    check_every: never
+    source:
+      owner: wpueschel
+      repository: sc-telemetry-exporter
+      access_token: ((github_sc_telemetry_exporter_token))
+
+  - name: github-prerelease
+    type: github-release
+    icon: github
+    check_every: never
+    source:
+      owner: wpueschel
+      repository: sc-telemetry-exporter
+      access_token: ((github_sc_telemetry_exporter_token))
+      release: false
+      pre_release: true
+
+jobs:
+  - name: release
+    plan:
+      - get: src
+        resource: release-tag
+        trigger: true
+      # The build recipe is versioned with the code, in the public repository.
+      - &build
+        task: build
+        file: src/ci/build.yml
+      - put: github-release
+        no_get: true # the implicit get would download all assets again
+        params: &publish
+          name: src/.git/tag
+          tag: src/.git/tag
+          globs:
+            - dist/*
+          generate_release_notes: true
+
+  - name: prerelease
+    plan:
+      - get: src
+        resource: prerelease-tag
+        trigger: true
+      - *build
+      - put: github-prerelease
+        no_get: true
+        params: *publish

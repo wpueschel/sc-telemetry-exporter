@@ -67,7 +67,7 @@ Known gaps in game build 5.0.205: no events arrived in tests (seat, spawn), and 
 - `make proto`: regenerates the Go code from the SDK protos, see [third_party/starcitizen-sdk](third_party/starcitizen-sdk/README.md)
 - `make build`: local binary in `dist/`
 - `make dist`: release binaries, `SHA256SUMS` and `THIRD_PARTY_LICENSES`
-- Release: push a signed `v*` tag; a suffix (`v0.2.0-rc.1`) makes it a pre-release.
+- Release: push a signed `v*` tag; a suffix (`v0.2.0-rc.1`) makes it a pre-release. The release build is the Concourse task `ci/build.yml`.
 
 ## Authorship
 
