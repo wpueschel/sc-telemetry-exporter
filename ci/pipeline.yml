@@ -172,6 +172,7 @@ jobs:
         params: &publish
           name: src/.git/tag
           tag: src/.git/tag
+          commitish: src/.git/ref
           globs:
             - dist/*
           generate_release_notes: true
