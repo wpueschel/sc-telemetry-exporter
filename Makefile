@@ -2,16 +2,21 @@ BIN       := sc-telemetry-exporter
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS   := -s -w -X main.version=$(VERSION)
 PLATFORMS := windows/amd64 linux/amd64
+SDK       := third_party/starcitizen-sdk
 
-.PHONY: build test dist licenses clean
+.PHONY: build test proto dist licenses clean
 
-# Binary for this machine, for local runs against a protoset.
+# Binary for this machine.
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o dist/$(BIN) .
 
 test:
 	go vet ./...
 	go test -race ./...
+
+# Go code from the vendored SDK protos, after copying in a new SDK release. buf compiles them without protoc.
+proto:
+	go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate --template $(SDK)/buf.gen.yaml
 
 # Release binaries and checksums, as published by the release workflow.
 # The nowindow build uses the Windows GUI subsystem, so Windows opens no console window for it (autostart).
@@ -27,7 +32,8 @@ dist: clean
 	cd dist && shasum -a 256 $(BIN)_* > SHA256SUMS
 	@$(MAKE) --no-print-directory licenses
 
-# License texts of everything compiled into the release binaries: required to ship Apache-2.0 and BSD code.
+# License texts of everything compiled into the release binaries: required to ship Apache-2.0 and BSD code,
+# and CIG's licence for the SDK schema.
 licenses:
 	@mkdir -p dist
 	@{ \
@@ -44,6 +50,8 @@ licenses:
 			done; \
 			if [ -z "$$found" ]; then echo "no license file in $$dir" >&2; exit 1; fi; \
 		done; \
+		printf '==== Star Citizen SDK telemetry schema, compiled from the unmodified protos (see %s/README.md)\n\n' "$(SDK)"; \
+		cat $(SDK)/LICENSE $(SDK)/NOTICE || exit 1; \
 	} > dist/THIRD_PARTY_LICENSES
 
 clean:

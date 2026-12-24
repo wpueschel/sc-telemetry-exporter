@@ -1,5 +1,5 @@
-# CIG schema extracted from StarCitizen.exe, and captures: never publish
-proto/
+# Schema extracted from StarCitizen.exe by older versions, and captures: never publish
+/proto/
 *.protoset
 *.txtpb
 samples/

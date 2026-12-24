@@ -1,0 +1,12 @@
+# Generates telemetryv1 from the SDK protos: make proto
+version: v2
+plugins:
+  # protoc-gen-go from go.mod, so generated code and protobuf runtime always match.
+  - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
+    out: .
+    opt:
+      - module=github.com/wpueschel/sc-telemetry-exporter
+      - Msc/game/telemetry/v1/api.proto=github.com/wpueschel/sc-telemetry-exporter/third_party/starcitizen-sdk/telemetryv1
+      - Msc/game/telemetry/v1/types.proto=github.com/wpueschel/sc-telemetry-exporter/third_party/starcitizen-sdk/telemetryv1
+inputs:
+  - directory: third_party/starcitizen-sdk/proto
