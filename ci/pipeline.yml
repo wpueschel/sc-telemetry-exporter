@@ -1,10 +1,4 @@
-# Concourse pipeline: builds and publishes a GitHub release for each signed v* tag.
-# fly -t <target> set-pipeline -p sc-telemetry-exporter -c ci/pipeline.yml
-# ((github_sc_telemetry_exporter_token)): fine-grained GitHub token, this repository only, Contents read and write.
-# Never build pull requests here: anyone could open one, and tasks run on a privileged worker.
 resources:
-  # Final releases (v1.2.3) and pre-releases (v1.2.3-rc.1) need separate github-release resources,
-  # so each kind of tag gets its own git resource and job.
   - name: release-tag
     type: git
     icon: tag
@@ -12,7 +6,6 @@ resources:
       uri: https://github.com/wpueschel/sc-telemetry-exporter.git
       version_type: tags
       tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+$'
-      # Only commits signed with the maintainer's key are built (the key GitHub publishes for the account).
       commit_verification_keys:
         - &signing_key |
           -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -136,7 +129,6 @@ resources:
       commit_verification_keys:
         - *signing_key
 
-  # Only used in put steps: no polling of the GitHub API.
   - name: github-release
     type: github-release
     icon: github
@@ -163,12 +155,11 @@ jobs:
       - get: src
         resource: release-tag
         trigger: true
-      # The build recipe is versioned with the code, in the public repository.
       - &build
         task: build
         file: src/ci/build.yml
       - put: github-release
-        no_get: true # the implicit get would download all assets again
+        no_get: true
         params: &publish
           name: src/.git/tag
           tag: src/.git/tag
