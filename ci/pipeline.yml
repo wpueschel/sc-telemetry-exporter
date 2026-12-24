@@ -5,7 +5,7 @@ resources:
     source:
       uri: https://github.com/wpueschel/sc-telemetry-exporter.git
       version_type: tags
-      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      tag_regex: &release_regex '^v[0-9]+\.[0-9]+\.[0-9]+$'
       commit_verification_keys:
         - &signing_key |
           -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -125,7 +125,7 @@ resources:
     source:
       uri: https://github.com/wpueschel/sc-telemetry-exporter.git
       version_type: tags
-      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+-.+$'
+      tag_regex: &prerelease_regex '^v[0-9]+\.[0-9]+\.[0-9]+-.+$'
       commit_verification_keys:
         - *signing_key
 
@@ -155,6 +155,32 @@ jobs:
       - get: src
         resource: release-tag
         trigger: true
+      - task: tag
+        params:
+          TAG_REGEX: *release_regex
+        config: &tag
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: golang
+              tag: 1.27.5
+            version:
+              digest: sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
+          inputs:
+            - name: src
+          outputs:
+            - name: src
+          params:
+            TAG_REGEX:
+          run:
+            path: sh
+            args:
+              - -euc
+              - |
+                grep -E "$TAG_REGEX" src/.git/tag | sort -V | tail -n 1 > tag
+                test -s tag
+                mv tag src/.git/tag
       - &build
         task: build
         file: src/ci/build.yml
@@ -173,6 +199,10 @@ jobs:
       - get: src
         resource: prerelease-tag
         trigger: true
+      - task: tag
+        params:
+          TAG_REGEX: *prerelease_regex
+        config: *tag
       - *build
       - put: github-prerelease
         no_get: true
